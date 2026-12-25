@@ -1,0 +1,144 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Fredoka', 'Nunito', ui-rounded, 'Hiragino Maru Gothic ProN', sans-serif;
+    color: #4E2A1A;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+}
+
+/* Chunky storybook 3D tactile buttons */
+.storybook-card {
+  background: #FFFDF7;
+  border: 3.5px solid #5A3420;
+  box-shadow: 0 5px 0 #C79A6B, 0 8px 18px rgba(78, 42, 26, 0.14);
+}
+
+.storybook-btn {
+  border: 3.5px solid #4E2A1A;
+  transition: transform 0.12s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.12s ease;
+}
+
+.storybook-btn:active {
+  transform: translateY(4px) scale(0.97);
+}
+
+.btn-gold {
+  background: linear-gradient(180deg, #FFD84D 0%, #FFA822 100%);
+  box-shadow: 0 6px 0 #B85D0E, 0 10px 20px rgba(184, 93, 14, 0.28);
+}
+.btn-gold:active {
+  box-shadow: 0 2px 0 #B85D0E;
+}
+
+.btn-green {
+  background: linear-gradient(180deg, #7EE85B 0%, #3AC234 100%);
+  box-shadow: 0 6px 0 #1E7A1A, 0 10px 20px rgba(30, 122, 26, 0.28);
+}
+.btn-green:active {
+  box-shadow: 0 2px 0 #1E7A1A;
+}
+
+.btn-purple {
+  background: linear-gradient(180deg, #C07BFF 0%, #8B3DFF 100%);
+  box-shadow: 0 6px 0 #5317B5, 0 10px 20px rgba(83, 23, 181, 0.28);
+}
+.btn-purple:active {
+  box-shadow: 0 2px 0 #5317B5;
+}
+
+.btn-pink {
+  background: linear-gradient(180deg, #FF99C8 0%, #F44F94 100%);
+  box-shadow: 0 5px 0 #A8245D;
+}
+.btn-pink:active {
+  box-shadow: 0 2px 0 #A8245D;
+}
+
+.text-outline-brown {
+  text-shadow:
+    -2px -2px 0 #4E2A1A,
+     2px -2px 0 #4E2A1A,
+    -2px  2px 0 #4E2A1A,
+     2px  2px 0 #4E2A1A,
+     0px  4px 0 #4E2A1A;
+}
+
+@keyframes floatSlow {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
+}
+
+@keyframes knifeBob {
+  0%, 100% { transform: translate(0px, 0px) rotate(-8deg); }
+  50% { transform: translate(-8px, 10px) rotate(4deg); }
+}
+
+@keyframes ovenWobble {
+  0%, 100% { transform: rotate(0deg) scale(1); }
+  20% { transform: rotate(-3deg) scale(1.03, 0.97); }
+  50% { transform: rotate(3deg) scale(0.97, 1.04); }
+  80% { transform: rotate(-2deg) scale(1.02, 0.98); }
+}
+
+@keyframes popIn {
+  0% { transform: scale(0.45) rotate(-6deg); opacity: 0; }
+  70% { transform: scale(1.08) rotate(2deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+
+@keyframes butterSlide {
+  0%, 100% { transform: translateX(-16px) rotate(-2deg); }
+  50% { transform: translateX(16px) rotate(2deg); }
+}
+
+@keyframes boingBounce {
+  0%, 100% { transform: scale(1, 1) translateY(0); }
+  35% { transform: scale(1.08, 0.91) translateY(6px); }
+  65% { transform: scale(0.94, 1.09) translateY(-10px); }
+}
+
+@keyframes chompWordPop {
+  0% { transform: translate(-50%, 0) scale(0.4); opacity: 0; }
+  35% { transform: translate(-50%, -26px) scale(1.2); opacity: 1; }
+  100% { transform: translate(-50%, -62px) scale(0.95); opacity: 0; }
+}
+
+@keyframes confettiDrop {
+  0% { transform: translateY(-20px) rotate(0deg); opacity: 1; }
+  100% { transform: translateY(220px) rotate(320deg); opacity: 0; }
+}
+
+.animate-float-slow {
+  animation: floatSlow 2.6s ease-in-out infinite;
+}
+
+.animate-knife-bob {
+  animation: knifeBob 1.3s ease-in-out infinite;
+}
+
+.animate-oven-wobble {
+  animation: ovenWobble 0.45s ease-in-out infinite;
+}
+
+.animate-pop-in {
+  animation: popIn 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+.animate-butter-slide {
+  animation: butterSlide 1.7s ease-in-out infinite;
+}
+
+.animate-boing-bounce {
+  animation: boingBounce 1.1s ease-in-out infinite;
+}
+
+.animate-chomp-word {
+  animation: chompWordPop 0.85s ease-out forwards;
+}
+
+.animate-confetti {
+  animation: confettiDrop 1.8s ease-in forwards;
+}
