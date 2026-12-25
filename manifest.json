@@ -1,0 +1,17 @@
+{
+  "name": "Brownie Bakers!",
+  "short_name": "Brownie Bakers",
+  "description": "Bake silly surprise disguised brownies and slice them open!",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#FFF5DF",
+  "theme_color": "#FFDF9E",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
