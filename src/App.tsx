@@ -324,7 +324,7 @@ export default function App() {
     <div
       className="relative min-h-[100dvh] w-full flex flex-col items-center justify-between bg-cover bg-center bg-fixed overflow-x-hidden"
       style={{
-        backgroundImage: `linear-gradient(180deg, rgba(255,248,229,0.22) 0%, rgba(255,244,214,0.14) 55%, rgba(255,235,194,0.3) 100%), url('/assets/kitchen-bg.jpg')`,
+        backgroundImage: `linear-gradient(180deg, rgba(255,248,229,0.22) 0%, rgba(255,244,214,0.14) 55%, rgba(255,235,194,0.3) 100%), url('./assets/kitchen-bg.jpg')`,
       }}
     >
       {/* ===================== TOP BAR ===================== */}
