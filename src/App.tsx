@@ -1,10 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Lightbulb, RotateCcw, Sparkles, Volume2, VolumeX, Music } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Lightbulb, RotateCcw, Sparkles, Volume2, VolumeX, Wrench } from 'lucide-react';
 import {
   BASE_INGREDIENTS,
   BaseIngredientId,
   BaseRecipe,
-  DEFAULT_BASE_RECIPE,
+  EMPTY_BASE_RECIPE,
   FANDOMS,
   FandomId,
   SPECIAL_ITEMS,
@@ -12,7 +12,7 @@ import {
 } from './data/ingredients';
 import { evaluateBrownieTexture, getBatterVisuals } from './data/textures';
 import { resolveDisguise, TOTAL_DISGUISES } from './data/disguises';
-import { AudioMode, soundEngine } from './utils/audio';
+import { soundEngine } from './utils/audio';
 import { BrownieBookState, loadBrownieBook, saveDiscovery } from './utils/storage';
 import {
   BakeryOvenArt,
@@ -23,7 +23,8 @@ import {
   SurpriseDiceIcon,
 } from './components/art/BaseAndPropArt';
 import { SpecialItemArt } from './components/art/SpecialItemArt';
-import { DisguiseRevealStage } from './components/DisguiseRevealStage';
+import { FluidMixingBowl } from './components/FluidMixingBowl';
+import { DisguiseRevealStage, RevealBeat } from './components/DisguiseRevealStage';
 import { BrownieBookModal } from './components/BrownieBookModal';
 
 type GameStep = 'batter' | 'mixins' | 'bake' | 'reveal';
@@ -43,29 +44,31 @@ const CONFETTI_PIECES = [
 
 export default function App() {
   const [step, setStep] = useState<GameStep>('batter');
-  const [recipe, setRecipe] = useState<BaseRecipe>({ ...DEFAULT_BASE_RECIPE });
+  const [recipe, setRecipe] = useState<BaseRecipe>({ ...EMPTY_BASE_RECIPE });
   const [selectedMixins, setSelectedMixins] = useState<string[]>([]);
   const [activeFandom, setActiveFandom] = useState<FandomId>('paw-patrol');
   const [showHint, setShowHint] = useState(false);
-  const [audioMode, setAudioMode] = useState<AudioMode>('all');
+  const [muted, setMuted] = useState(false);
   const [book, setBook] = useState<BrownieBookState>(() => loadBrownieBook());
   const [showBook, setShowBook] = useState(false);
 
-  // Drop splash micro-animation
-  const [dropFlash, setDropFlash] = useState<{ key: number; label: string; color: string } | null>(null);
+  // Witty live chef commentary bubble (crisp text, zero robotic TTS!)
+  const [chefQuip, setChefQuip] = useState<string>(
+    'Start with an empty bowl—tap ingredients above to build your brownie batter!'
+  );
 
-  // Step 3: Stir & Oven state
-  const [stirProgress, setStirProgress] = useState(0);
-  const [stirAngle, setStirAngle] = useState(0);
+  // Step 3: Oven state (after fluid mixing!)
   const [isOvenBaking, setIsOvenBaking] = useState(false);
   const [ovenProgress, setOvenProgress] = useState(0);
-  const lastStirPosRef = useRef<{ x: number; y: number } | null>(null);
-  const lastStirSoundRef = useRef<number>(0);
 
-  // Step 4: Reveal state
-  const [isSliced, setIsSliced] = useState(false);
+  // Step 4: Theatrical 4-Beat Grand Finale state
+  const [revealBeat, setRevealBeat] = useState<RevealBeat>('cloche');
   const [bites, setBites] = useState(0);
-  const [discoveryFlags, setDiscoveryFlags] = useState<{ isNewDisguise: boolean; isNewTexture: boolean }>({
+  const [stampedStars, setStampedStars] = useState(0);
+  const [discoveryFlags, setDiscoveryFlags] = useState<{
+    isNewDisguise: boolean;
+    isNewTexture: boolean;
+  }>({
     isNewDisguise: false,
     isNewTexture: false,
   });
@@ -79,36 +82,21 @@ export default function App() {
     [activeFandom]
   );
 
-  const cycleAudioMode = () => {
-    const next: AudioMode = audioMode === 'all' ? 'sfx' : audioMode === 'sfx' ? 'muted' : 'all';
-    setAudioMode(next);
-    soundEngine.setMode(next);
-    if (next !== 'muted') {
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    soundEngine.setMuted(next);
+    if (!next) {
       soundEngine.playPop();
     }
-    if (next === 'all') {
-      soundEngine.speak('Voice is on! Let us bake brownies!');
-    }
   };
-
-  const triggerDropFlash = (label: string, color: string) => {
-    setDropFlash({ key: Date.now(), label, color });
-  };
-
-  useEffect(() => {
-    if (!dropFlash) return;
-    const t = window.setTimeout(() => setDropFlash(null), 920);
-    return () => window.clearTimeout(t);
-  }, [dropFlash]);
 
   const handleBaseTap = (id: BaseIngredientId) => {
     const def = BASE_INGREDIENTS.find((b) => b.id === id)!;
-    const nextCount = (recipe[id] + 1) % 4; // 0 -> 1 -> 2 -> 3 -> 0
+    const nextCount = (recipe[id] + 1) % 4;
     setRecipe((prev) => ({ ...prev, [id]: nextCount }));
     soundEngine.playBaseIngredient(id, nextCount);
-    triggerDropFlash(nextCount === 0 ? `No ${def.name}` : `+ ${def.name} (${nextCount})`, def.accentColor);
-    const countWords = ['Zero', 'One', 'Two', 'Three'];
-    soundEngine.speak(`${countWords[nextCount]} ${def.spokenName}!`);
+    setChefQuip(def.quipsByCount[nextCount]);
   };
 
   const handleMixinTap = (itemId: string) => {
@@ -116,32 +104,34 @@ export default function App() {
     if (!item) return;
 
     if (selectedMixins.includes(itemId)) {
-      // Remove if already picked
       setSelectedMixins((prev) => prev.filter((id) => id !== itemId));
       soundEngine.playPop();
+      setChefQuip(`Pulled ${item.shortName} back out of the bowl.`);
       return;
     }
 
     setSelectedMixins((prev) => {
       if (prev.length >= 2) {
-        // Effortlessly replace oldest pick so a 5-year-old never hits a dead-end!
         return [prev[1], itemId];
       }
       return [...prev, itemId];
     });
     soundEngine.playSpecialSplash(item.fandom);
-    triggerDropFlash(item.shortName, item.primaryColor);
-    soundEngine.speak(item.spokenDrop);
+    setChefQuip(item.dropQuip);
   };
 
   const handleRemoveMixin = (itemId: string) => {
+    const item = SPECIAL_ITEM_MAP[itemId];
     setSelectedMixins((prev) => prev.filter((id) => id !== itemId));
     soundEngine.playPop();
+    if (item) {
+      setChefQuip(`Fished ${item.shortName} back out of the batter.`);
+    }
   };
 
   const handleSurpriseMe = () => {
     soundEngine.playDiceRoll();
-    // 55% chance of balanced delicious recipe, 45% chance of wacky proportion surprise!
+    // 55% solid bakery recipe, 45% chaotic kitchen experiment!
     const makeWild = Math.random() < 0.45;
     let nextRecipe: BaseRecipe;
     if (!makeWild) {
@@ -163,30 +153,26 @@ export default function App() {
       };
     }
 
-    // Pick 2 distinct random special items!
     const shuffled = [...SPECIAL_ITEMS].sort(() => Math.random() - 0.5);
     const chosen = [shuffled[0].id, shuffled[1].id];
 
     setRecipe(nextRecipe);
     setSelectedMixins(chosen);
     setActiveFandom(shuffled[0].fandom);
+    setChefQuip(`Chaos recipe loaded: ${shuffled[0].shortName} + ${shuffled[1].shortName}!`);
     if (step === 'reveal' || step === 'bake') {
       setStep('mixins');
-      setIsSliced(false);
+      setRevealBeat('cloche');
       setBites(0);
+      setStampedStars(0);
     }
-    triggerDropFlash('Surprise Mix!', '#A66CFF');
-    soundEngine.speak(`Surprise recipe! ${shuffled[0].name} and ${shuffled[1].name}!`);
   };
 
-  const startBakeStep = () => {
+  const startMixStep = () => {
     soundEngine.playPop();
-    setStirProgress(0);
-    setStirAngle(0);
     setIsOvenBaking(false);
     setOvenProgress(0);
     setStep('bake');
-    soundEngine.speak('Swirl the bowl to mix your silly brownie batter!');
   };
 
   const startOven = useCallback(() => {
@@ -194,35 +180,46 @@ export default function App() {
     setIsOvenBaking(true);
     setOvenProgress(0);
     soundEngine.playOvenStart();
-    soundEngine.speak('Into the oven! Baking your surprise brownie!');
   }, [isOvenBaking]);
 
-  // Run the joyful 2.4-second oven timer!
+  // Cozy 2.4-second oven bake -> transitions to Beat 1 ('cloche') with a drumroll!
   useEffect(() => {
     if (step !== 'bake' || !isOvenBaking) return;
     const startTime = performance.now();
-    const duration = 2300;
+    const duration = 2400;
     let rafId = 0;
+    let lastTickStep = -1;
 
     const tick = (now: number) => {
       const p = Math.min(1, (now - startTime) / duration);
       setOvenProgress(p);
+      const tickStep = Math.floor(p * 6);
+      if (tickStep > lastTickStep && tickStep < 6) {
+        lastTickStep = tickStep;
+        soundEngine.playOvenTick(tickStep);
+      }
+
       if (p < 1) {
         rafId = requestAnimationFrame(tick);
       } else {
         soundEngine.playOvenDing();
-        // Record discovery in Brownie Book!
-        const result = saveDiscovery(book, evaluatedDisguise.key, evaluatedTexture.id, evaluatedTexture.stars);
+        const result = saveDiscovery(
+          book,
+          evaluatedDisguise.key,
+          evaluatedTexture.id,
+          evaluatedTexture.stars
+        );
         setBook(result.next);
         setDiscoveryFlags({
           isNewDisguise: result.isNewDisguise,
           isNewTexture: result.isNewTexture,
         });
-        setIsSliced(false);
+        setRevealBeat('cloche');
         setBites(0);
+        setStampedStars(0);
         setStep('reveal');
         window.setTimeout(() => {
-          soundEngine.speak(evaluatedDisguise.spokenReveal);
+          soundEngine.playDrumroll();
         }, 280);
       }
     };
@@ -230,61 +227,85 @@ export default function App() {
     return () => cancelAnimationFrame(rafId);
   }, [step, isOvenBaking, book, evaluatedDisguise, evaluatedTexture]);
 
-  const advanceStir = (amount: number) => {
-    if (isOvenBaking) return;
-    const now = performance.now();
-    if (now - lastStirSoundRef.current > 180) {
-      soundEngine.playStirSwish();
-      lastStirSoundRef.current = now;
+  // Staggered star-stamping ceremony when the brownie splits open!
+  useEffect(() => {
+    if (step !== 'reveal' || revealBeat !== 'sliced') return;
+    setStampedStars(0);
+    const timers: number[] = [];
+
+    for (let i = 1; i <= evaluatedTexture.stars; i++) {
+      timers.push(
+        window.setTimeout(() => {
+          setStampedStars(i);
+          soundEngine.playStarStamp(i - 1);
+        }, 320 + i * 320)
+      );
     }
-    setStirAngle((a) => a + amount * 14);
-    setStirProgress((prev) => {
-      const next = Math.min(100, prev + amount);
-      if (next >= 100 && prev < 100) {
-        window.setTimeout(() => startOven(), 260);
-      }
-      return next;
-    });
+
+    timers.push(
+      window.setTimeout(() => {
+        soundEngine.playVerdictStinger(evaluatedTexture.stars);
+      }, 360 + evaluatedTexture.stars * 340)
+    );
+
+    return () => timers.forEach((id) => window.clearTimeout(id));
+  }, [step, revealBeat, evaluatedTexture.stars]);
+
+  const handleLiftCloche = () => {
+    if (revealBeat !== 'cloche') return;
+    soundEngine.playClocheReveal();
+    setRevealBeat('inspect');
   };
 
-  const handleSlice = () => {
-    if (isSliced) return;
-    setIsSliced(true);
-    soundEngine.playSlice(evaluatedTexture.id);
-    window.setTimeout(() => {
-      soundEngine.playFanfare(evaluatedTexture.stars);
-    }, 240);
-    window.setTimeout(() => {
-      soundEngine.speak(`It's a brownie! ${evaluatedTexture.spokenLine}`);
-    }, 520);
+  const handleTriggerAnimatedSlice = () => {
+    if (revealBeat !== 'inspect') return;
+    setRevealBeat('slicing');
   };
+
+  const handleFinishSlice = useCallback(() => {
+    setRevealBeat((prev) => {
+      if (prev === 'sliced') return prev;
+      soundEngine.playSliceReveal(evaluatedTexture.id);
+      return 'sliced';
+    });
+  }, [evaluatedTexture.id]);
 
   const handleChomp = () => {
-    if (!isSliced) {
-      handleSlice();
-      return;
-    }
-    if (bites >= MAX_BITES) return;
-    const nextBites = bites + 1;
-    setBites(nextBites);
+    if (revealBeat !== 'sliced' || bites >= MAX_BITES) return;
+    setBites((b) => b + 1);
     soundEngine.playChomp(evaluatedTexture.id);
-    if (nextBites === MAX_BITES) {
-      soundEngine.speak('All gone! Delicious! Let us bake another brownie!');
-    }
   };
 
-  const handleBakeAgain = () => {
+  const handleReplaySlice = () => {
     soundEngine.playPop();
-    soundEngine.stopSpeech();
-    setStep('batter');
-    setRecipe({ ...DEFAULT_BASE_RECIPE });
-    setSelectedMixins([]);
-    setDropFlash(null);
-    setIsSliced(false);
     setBites(0);
-    setStirProgress(0);
+    setStampedStars(0);
+    setRevealBeat('inspect');
+  };
+
+  /** Takes player straight back to Step 1 WITH their exact recipe so they can fix their mistake! */
+  const handleFixThisRecipe = () => {
+    soundEngine.playPop();
+    setShowHint(true);
+    setStep('batter');
+    setRevealBeat('cloche');
+    setBites(0);
+    setStampedStars(0);
+    setIsOvenBaking(false);
+    setChefQuip('Green rings show the sweet spot—adjust your scoops and try again!');
+  };
+
+  const handleFreshBake = () => {
+    soundEngine.playPop();
+    setStep('batter');
+    setRecipe({ ...EMPTY_BASE_RECIPE });
+    setSelectedMixins([]);
+    setRevealBeat('cloche');
+    setBites(0);
+    setStampedStars(0);
     setIsOvenBaking(false);
     setOvenProgress(0);
+    setChefQuip('Fresh empty bowl! What wild brownie are we inventing next?');
   };
 
   const handlePickFromBook = (itemIds: string[]) => {
@@ -293,6 +314,7 @@ export default function App() {
       setActiveFandom(SPECIAL_ITEM_MAP[itemIds[0]].fandom);
     }
     setStep('mixins');
+    setChefQuip('Loaded from your Brownie Book—ready to remix!');
     soundEngine.playPop();
   };
 
@@ -307,7 +329,6 @@ export default function App() {
     >
       {/* ===================== TOP BAR ===================== */}
       <header className="z-20 w-full max-w-4xl px-3 pt-2.5 pb-1 flex items-center justify-between gap-2">
-        {/* Brownie Book Button */}
         <button
           onClick={() => {
             soundEngine.playPop();
@@ -325,7 +346,6 @@ export default function App() {
           </div>
         </button>
 
-        {/* Surprise Me Dice Button */}
         <button
           onClick={handleSurpriseMe}
           className="storybook-btn flex items-center gap-1.5 rounded-full bg-[#FFFDF7] px-3.5 py-1.5 sm:px-5 sm:py-2 text-[#4E2A1A] shadow-[0_4px_0_#C79A6B] cursor-pointer hover:bg-[#FFF6DC]"
@@ -334,55 +354,39 @@ export default function App() {
           <span className="text-sm sm:text-lg font-extrabold tracking-tight">SURPRISE ME!</span>
         </button>
 
-        {/* Sound & Voice Toggle */}
+        {/* Clean Foley Audio Toggle (Zero Robotic Voice!) */}
         <button
-          onClick={cycleAudioMode}
-          aria-label={`Audio mode: ${audioMode}`}
-          title={
-            audioMode === 'all'
-              ? 'Voice + Sounds On'
-              : audioMode === 'sfx'
-              ? 'Sounds Only (Voice Off)'
-              : 'Muted'
-          }
-          className={`storybook-btn flex h-11 px-3 items-center gap-1 rounded-full cursor-pointer font-extrabold text-xs sm:text-sm ${
-            audioMode === 'all'
+          onClick={toggleMute}
+          aria-label={muted ? 'Unmute sound effects' : 'Mute sound effects'}
+          title={muted ? 'Sound Off' : 'Sound On'}
+          className={`storybook-btn flex h-11 px-3.5 items-center gap-1.5 rounded-full cursor-pointer font-extrabold text-xs sm:text-sm ${
+            !muted
               ? 'bg-[#FFE08A] text-[#4E2A1A] shadow-[0_4px_0_#C79A6B]'
-              : audioMode === 'sfx'
-              ? 'bg-[#BAE6FD] text-[#1E3A8A] shadow-[0_4px_0_#3B82F6]'
               : 'bg-[#E5E7EB] text-[#6B7280] shadow-[0_4px_0_#9CA3AF]'
           }`}
         >
-          {audioMode === 'all' ? (
+          {!muted ? (
             <>
               <Volume2 className="w-5 h-5 stroke-[2.7]" />
-              <span className="hidden sm:inline">Voice</span>
-            </>
-          ) : audioMode === 'sfx' ? (
-            <>
-              <Music className="w-5 h-5 stroke-[2.7]" />
-              <span className="hidden sm:inline">SFX</span>
+              <span className="hidden sm:inline">Sound</span>
             </>
           ) : (
             <>
               <VolumeX className="w-5 h-5 stroke-[2.7]" />
-              <span className="hidden sm:inline">Mute</span>
+              <span className="hidden sm:inline">Muted</span>
             </>
           )}
         </button>
       </header>
 
       {/* ===================== STEP PILLS ===================== */}
-      <nav
-        aria-label="Baking steps"
-        className="z-20 flex items-center gap-1.5 sm:gap-2 px-3 py-1"
-      >
+      <nav aria-label="Baking steps" className="z-20 flex items-center gap-1.5 sm:gap-2 px-3 py-1">
         {(
           [
             { id: 'batter', icon: '🥣', label: 'Batter' },
             { id: 'mixins', icon: '✨', label: 'Secret Mix' },
-            { id: 'bake', icon: '🔥', label: 'Bake' },
-            { id: 'reveal', icon: '🍰', label: 'Slice!' },
+            { id: 'bake', icon: '🌀', label: 'Mix & Bake' },
+            { id: 'reveal', icon: '🍰', label: 'Reveal!' },
           ] as const
         ).map((s, idx) => {
           const isCurrent = step === s.id;
@@ -408,7 +412,7 @@ export default function App() {
               }`}
             >
               <span>{s.icon}</span>
-              <span className={isCurrent ? 'inline' : 'hidden xs:inline sm:inline'}>
+              <span className={isCurrent ? 'inline' : 'hidden sm:inline'}>
                 {idx + 1}. {s.label}
               </span>
             </button>
@@ -421,18 +425,14 @@ export default function App() {
         {/* ================= STEP 1: BASE BATTER ================= */}
         {step === 'batter' && (
           <div className="w-full flex-1 flex flex-col items-center justify-between gap-2">
-            {/* Title + Chef Hint Row */}
             <div className="w-full flex items-center justify-center gap-2 sm:gap-3">
               <div className="rounded-full bg-[#FFFDF7] border-3 border-[#4E2A1A] px-4 py-1 text-sm sm:text-lg font-extrabold shadow-[0_3px_0_#C79A6B]">
-                🍫 Tap to Scoop Base Ingredients!
+                🍫 Build Your Brownie Batter
               </div>
               <button
                 onClick={() => {
                   soundEngine.playPop();
                   setShowHint((v) => !v);
-                  if (!showHint) {
-                    soundEngine.speak('Chef hint on! Try lighting up the green target dots for a Perfect Fudgy brownie!');
-                  }
                 }}
                 className={`storybook-btn flex items-center gap-1 rounded-full px-3 py-1 text-xs sm:text-sm font-extrabold cursor-pointer ${
                   showHint
@@ -464,7 +464,6 @@ export default function App() {
                     <span className="mt-0.5 text-[11px] sm:text-sm font-extrabold uppercase tracking-tight text-[#4E2A1A]">
                       {ing.name}
                     </span>
-                    {/* 0..3 Scoop Dots */}
                     <div className="mt-1 flex items-center gap-1">
                       {[1, 2, 3].map((dot) => {
                         const lit = dot <= count;
@@ -486,18 +485,8 @@ export default function App() {
               })}
             </div>
 
-            {/* Live Polka-Dot Mixing Bowl */}
+            {/* Live Mixing Bowl + Witty Chef Commentary */}
             <div className="relative flex flex-col items-center my-1">
-              {dropFlash && (
-                <div
-                  key={dropFlash.key}
-                  className="pointer-events-none absolute -top-5 left-1/2 z-20 animate-chomp-word whitespace-nowrap rounded-full border-2 border-[#4E2A1A] px-3 py-0.5 text-sm sm:text-base font-black text-white shadow"
-                  style={{ backgroundColor: dropFlash.color }}
-                >
-                  {dropFlash.label}
-                </div>
-              )}
-
               <MixingBowlArt
                 batterColor={batter.color}
                 swirlColor={batter.swirlColor}
@@ -506,28 +495,24 @@ export default function App() {
                 className="w-56 h-40 sm:w-72 sm:h-52 drop-shadow-md"
               />
 
-              {/* Live batter status badge */}
-              <div className="mt-1 flex items-center gap-2">
-                <span className="rounded-full bg-[#FFFDF7]/95 border-2 border-[#4E2A1A] px-3.5 py-0.5 text-xs sm:text-sm font-extrabold text-[#4E2A1A]">
-                  {batter.consistency === 'empty'
-                    ? '🥣 Bowl is empty!'
-                    : batter.consistency === 'runny'
-                    ? '💧 Super splashy & runny!'
-                    : batter.consistency === 'thick'
-                    ? '🧱 Whoa, super thick!'
-                    : '✨ Smooth chocolaty batter!'}
+              <div className="mt-1 flex items-center gap-2 max-w-md px-2">
+                <span className="rounded-2xl bg-[#FFFDF7]/95 border-2 border-[#4E2A1A] px-3.5 py-1 text-xs sm:text-sm font-extrabold text-[#4E2A1A] text-center shadow-[0_3px_0_#C79A6B]">
+                  💬 {chefQuip}
                 </span>
-                <button
-                  onClick={() => {
-                    soundEngine.playPop();
-                    setRecipe({ eggs: 0, flour: 0, cocoa: 0, butter: 0, sugar: 0 });
-                  }}
-                  title="Empty Bowl"
-                  className="rounded-full bg-[#FFFDF7] border-2 border-[#4E2A1A] p-1 text-[#7C4626] hover:bg-[#FFE4E6] cursor-pointer"
-                  aria-label="Empty bowl"
-                >
-                  <RotateCcw className="w-4 h-4 stroke-[2.6]" />
-                </button>
+                {batter.total > 0 && (
+                  <button
+                    onClick={() => {
+                      soundEngine.playPop();
+                      setRecipe({ ...EMPTY_BASE_RECIPE });
+                      setChefQuip('Bowl dumped! Clean slate—try a brand-new recipe.');
+                    }}
+                    title="Empty Bowl"
+                    className="shrink-0 rounded-full bg-[#FFFDF7] border-2 border-[#4E2A1A] p-1.5 text-[#7C4626] hover:bg-[#FFE4E6] cursor-pointer"
+                    aria-label="Empty bowl"
+                  >
+                    <RotateCcw className="w-4 h-4 stroke-[2.6]" />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -537,7 +522,11 @@ export default function App() {
                 onClick={() => {
                   soundEngine.playPop();
                   setStep('mixins');
-                  soundEngine.speak('Now pick up to two silly secret ingredients!');
+                  setChefQuip(
+                    batter.total === 0
+                      ? 'Wait—the bowl is empty! Adding secret toys to pure air. Iconic.'
+                      : 'Now toss up to 2 totally normal, definitely-not-weird things into the batter!'
+                  );
                 }}
                 className="storybook-btn btn-gold w-full rounded-[24px] py-3.5 sm:py-4 text-xl sm:text-2xl font-black text-white text-outline-brown tracking-wide cursor-pointer flex items-center justify-center gap-2"
               >
@@ -551,20 +540,9 @@ export default function App() {
         {/* ================= STEP 2: SECRET MIX-IN SHELF ================= */}
         {step === 'mixins' && (
           <div className="w-full flex-1 flex flex-col items-center justify-between gap-2">
-            {/* Compact Mixing Bowl + 2 Glowing Secret Slots */}
-            <div className="relative w-full max-w-xl flex flex-col items-center">
-              {dropFlash && (
-                <div
-                  key={dropFlash.key}
-                  className="pointer-events-none absolute top-8 left-1/2 z-30 animate-chomp-word whitespace-nowrap rounded-full border-2 border-[#4E2A1A] px-3 py-0.5 text-sm sm:text-base font-black text-white shadow"
-                  style={{ backgroundColor: dropFlash.color }}
-                >
-                  {dropFlash.label}!
-                </div>
-              )}
-
+            <div className="w-full max-w-xl flex flex-col items-center gap-1.5">
               <div className="flex items-center justify-center gap-3 sm:gap-5 w-full">
-                {/* Slot 1 */}
+                {/* Secret Slot 1 */}
                 <button
                   type="button"
                   onClick={() => selectedMixins[0] && handleRemoveMixin(selectedMixins[0])}
@@ -588,16 +566,15 @@ export default function App() {
                   )}
                 </button>
 
-                {/* Center Mini Bowl */}
                 <MixingBowlArt
                   batterColor={batter.color}
                   swirlColor={batter.swirlColor}
-                  fillLevel={Math.max(0.25, batter.fillLevel)}
+                  fillLevel={batter.fillLevel}
                   sparkleCount={batter.sparkleCount}
-                  className="w-36 h-26 sm:w-48 sm:h-34 shrink-0"
+                  className="w-36 h-26 sm:w-44 sm:h-32 shrink-0"
                 />
 
-                {/* Slot 2 */}
+                {/* Secret Slot 2 */}
                 <button
                   type="button"
                   onClick={() => selectedMixins[1] && handleRemoveMixin(selectedMixins[1])}
@@ -621,11 +598,15 @@ export default function App() {
                   )}
                 </button>
               </div>
+
+              {/* Witty drop reaction banner */}
+              <div className="rounded-2xl bg-[#FFFDF7]/95 border-2 border-[#4E2A1A] px-3.5 py-1 text-xs sm:text-sm font-extrabold text-[#4E2A1A] text-center shadow-[0_3px_0_#C79A6B] max-w-lg">
+                💬 {chefQuip}
+              </div>
             </div>
 
             {/* 4-Fandom Secret Mix-In Shelf Drawer */}
             <div className="w-full max-w-2xl">
-              {/* 4 Colorful Show Tabs */}
               <div className="grid grid-cols-4 gap-1.5 px-1">
                 {FANDOMS.map((fandom) => {
                   const isActive = activeFandom === fandom.id;
@@ -661,7 +642,6 @@ export default function App() {
                 })}
               </div>
 
-              {/* Shelf Container with 5 Big Item Cards */}
               <div
                 className="rounded-b-3xl rounded-tr-xl border-4 border-[#4E2A1A] p-2.5 sm:p-3.5 shadow-[0_6px_0_#9A6B46]"
                 style={{
@@ -670,13 +650,14 @@ export default function App() {
               >
                 <div className="mb-2 flex items-center justify-between px-1">
                   <span className="text-xs sm:text-sm font-extrabold text-[#4E2A1A]">
-                    Pick up to 2 wacky mix-ins ({selectedMixins.length}/2):
+                    Pick up to 2 secret ingredients ({selectedMixins.length}/2):
                   </span>
                   {selectedMixins.length > 0 && (
                     <button
                       onClick={() => {
                         soundEngine.playPop();
                         setSelectedMixins([]);
+                        setChefQuip('Cleared the secret shelf. Going classic or picking new chaos?');
                       }}
                       className="text-xs font-extrabold text-[#B45309] underline cursor-pointer"
                     >
@@ -714,7 +695,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Bottom Back + STIR & BAKE CTA */}
             <div className="w-full max-w-xl flex items-center gap-2.5 pt-1">
               <button
                 onClick={() => {
@@ -727,124 +707,54 @@ export default function App() {
                 <ArrowLeft className="w-7 h-7 stroke-[3]" />
               </button>
               <button
-                onClick={startBakeStep}
+                onClick={startMixStep}
                 className="storybook-btn btn-gold flex-1 rounded-[24px] py-3.5 sm:py-4 text-xl sm:text-2xl font-black text-white text-outline-brown tracking-wide cursor-pointer flex items-center justify-center gap-2"
               >
-                <span>🥣</span>
-                <span>STIR & BAKE!</span>
+                <span>🌀</span>
+                <span>LET'S MIX IT!</span>
               </button>
             </div>
           </div>
         )}
 
-        {/* ================= STEP 3: SWIRL & OVEN BAKE ================= */}
+        {/* ================= STEP 3: FLUID SWIRL MIXING + RETRO OVEN ================= */}
         {step === 'bake' && (
-          <div className="w-full flex-1 flex flex-col items-center justify-center gap-4 py-2">
+          <div className="w-full flex-1 flex flex-col items-center justify-center gap-3 py-1">
             {!isOvenBaking ? (
-              <>
-                <div className="rounded-full bg-[#FFFDF7] border-4 border-[#4E2A1A] px-5 py-2 text-lg sm:text-2xl font-black text-[#4E2A1A] shadow-[0_5px_0_#C79A6B] text-center">
-                  🌀 Swirl or Tap the Bowl to Mix!
-                </div>
-
-                {/* Interactive Swirl/Tap Mixing Zone */}
-                <div
-                  onClick={() => advanceStir(20)}
-                  onPointerDown={(e) => {
-                    lastStirPosRef.current = { x: e.clientX, y: e.clientY };
-                  }}
-                  onPointerMove={(e) => {
-                    if (e.buttons === 0 && e.pointerType === 'mouse') return;
-                    if (!lastStirPosRef.current) {
-                      lastStirPosRef.current = { x: e.clientX, y: e.clientY };
-                      return;
-                    }
-                    const dist = Math.hypot(
-                      e.clientX - lastStirPosRef.current.x,
-                      e.clientY - lastStirPosRef.current.y
-                    );
-                    if (dist > 18) {
-                      lastStirPosRef.current = { x: e.clientX, y: e.clientY };
-                      advanceStir(8);
-                    }
-                  }}
-                  onPointerUp={() => {
-                    lastStirPosRef.current = null;
-                  }}
-                  className="relative flex flex-col items-center justify-center p-4 rounded-full cursor-grab active:cursor-grabbing touch-none"
-                >
-                  <MixingBowlArt
-                    batterColor={batter.color}
-                    swirlColor={batter.swirlColor}
-                    fillLevel={Math.max(0.35, batter.fillLevel)}
-                    sparkleCount={batter.sparkleCount + 3}
-                    stirAngle={stirAngle}
-                    isStirring={true}
-                    className="w-72 h-52 sm:w-80 sm:h-60 drop-shadow-lg transition-transform active:scale-95"
-                  />
-
-                  {/* Mix-in preview badges swirling around bowl */}
-                  {selectedMixins.length > 0 && (
-                    <div className="flex items-center gap-2 -mt-2">
-                      {selectedMixins.map((id) => (
-                        <div
-                          key={id}
-                          className="rounded-full bg-[#FFFDF7] border-3 border-[#4E2A1A] p-1.5 shadow animate-bounce"
-                        >
-                          <SpecialItemArt id={id} className="w-10 h-10" />
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Rainbow Swirl Progress Bar */}
-                <div className="w-full max-w-sm">
-                  <div className="h-8 w-full overflow-hidden rounded-full border-4 border-[#4E2A1A] bg-[#FFFDF7] p-1 shadow-[0_4px_0_#C79A6B]">
-                    <div
-                      className="h-full rounded-full transition-all duration-150"
-                      style={{
-                        width: `${Math.max(8, stirProgress)}%`,
-                        background:
-                          'linear-gradient(90deg, #FF7EB6 0%, #FFD84D 50%, #4ADE80 100%)',
-                      }}
-                    />
-                  </div>
-                </div>
-
-                {/* Instant Bake Button too */}
-                <button
-                  onClick={startOven}
-                  className="storybook-btn btn-green rounded-full px-8 py-3 text-lg sm:text-xl font-black text-white text-outline-brown cursor-pointer"
-                >
-                  🔥 BAKE IT NOW!
-                </button>
-              </>
+              <FluidMixingBowl
+                recipe={recipe}
+                selectedMixins={selectedMixins}
+                onReadyToBake={startOven}
+              />
             ) : (
-              /* Retro Wobbly Oven Baking! */
               <div className="flex flex-col items-center gap-4 animate-pop-in">
                 <div className="rounded-full bg-[#FFE08A] border-4 border-[#4E2A1A] px-6 py-2 text-xl sm:text-2xl font-black text-[#4E2A1A] shadow-[0_5px_0_#B85D0E]">
-                  🔥 Baking Your Surprise Brownie...
+                  🔥 Oven Magic in Progress...
                 </div>
                 <div className="mt-3 animate-oven-wobble">
-                  <BakeryOvenArt isBaking={true} progress={ovenProgress} className="w-60 h-60 sm:w-72 sm:h-72 drop-shadow-xl" />
+                  <BakeryOvenArt
+                    isBaking={true}
+                    progress={ovenProgress}
+                    className="w-60 h-60 sm:w-72 sm:h-72 drop-shadow-xl"
+                  />
                 </div>
-                <div className="text-lg font-extrabold text-[#4E2A1A] bg-[#FFFDF7]/90 rounded-full px-4 py-1 border-2 border-[#4E2A1A]">
-                  {ovenProgress < 0.35
-                    ? '✨ Warming up the fudge...'
-                    : ovenProgress < 0.72
-                    ? '🎭 Putting on a silly disguise...'
-                    : '🔔 Almost ready! DING!'}
+                <div className="text-base sm:text-lg font-extrabold text-[#4E2A1A] bg-[#FFFDF7]/92 rounded-full px-5 py-1.5 border-2 border-[#4E2A1A] shadow">
+                  {ovenProgress < 0.33
+                    ? '🍫 Melting the chocolate...'
+                    : ovenProgress < 0.68
+                    ? '🎭 Crafting a totally suspicious disguise...'
+                    : '🔔 Almost ready... get the cake knife!'}
                 </div>
               </div>
             )}
           </div>
         )}
 
-        {/* ================= STEP 4: "IS IT BROWNIE?" REVEAL ================= */}
+        {/* ================= STEP 4: THEATRICAL 4-BEAT GRAND FINALE ================= */}
         {step === 'reveal' && (
           <div className="relative w-full flex-1 flex flex-col items-center justify-between gap-1.5 pt-1">
-            {/* Festive Confetti Burst on Slice */}
-            {isSliced && (
+            {/* Confetti burst when sliced! */}
+            {revealBeat === 'sliced' && (
               <div className="pointer-events-none fixed inset-x-0 top-12 z-30 flex justify-around overflow-hidden h-64">
                 {CONFETTI_PIECES.map((c, idx) => (
                   <span
@@ -861,31 +771,46 @@ export default function App() {
               </div>
             )}
 
-            {/* Festive Disguise Ribbon Banner */}
+            {/* Top Showcase Banner */}
             <div className="relative w-full max-w-xl text-center animate-pop-in">
               <div className="rounded-[22px] border-4 border-[#4E2A1A] bg-gradient-to-b from-[#FF6B6B] to-[#D63636] px-4 py-1.5 sm:py-2 shadow-[0_5px_0_#7F1D1D] flex flex-wrap items-center justify-center gap-2">
                 <h1 className="text-xl sm:text-2xl font-black text-[#FFE875] text-outline-brown leading-tight">
-                  {evaluatedDisguise.title}
+                  {revealBeat === 'cloche' ? '✨ DRUMROLL PLEASE... ✨' : evaluatedDisguise.title}
                 </h1>
-                {discoveryFlags.isNewDisguise && (
+                {revealBeat !== 'cloche' && discoveryFlags.isNewDisguise && (
                   <span className="rounded-full bg-[#4ADE80] border-2 border-[#4E2A1A] px-2.5 py-0.5 text-[11px] font-black text-[#14532D] shadow">
-                    🌟 NEW!
+                    🌟 NEW DISGUISE!
                   </span>
                 )}
               </div>
             </div>
 
-            {/* After Slicing: Compact Smiling Star Competency Medal + Texture Verdict! */}
-            {isSliced ? (
-              <div className="w-full max-w-xl flex flex-col items-center gap-1 animate-pop-in">
+            {/* Beat-specific Host / Chef's Tasting Card */}
+            {revealBeat === 'cloche' ? (
+              <p className="max-w-md text-center text-sm sm:text-base font-extrabold text-[#4E2A1A] bg-[#FFFDF7]/94 rounded-2xl px-4 py-1.5 border-2 border-[#4E2A1A] shadow-[0_3px_0_#C79A6B]">
+                Something weird just came out of the oven. Ready to see what it disguised itself as?
+              </p>
+            ) : revealBeat !== 'sliced' ? (
+              <p className="max-w-lg text-center text-sm sm:text-base font-extrabold text-[#4E2A1A] bg-[#FFFDF7]/94 rounded-2xl px-4 py-1.5 border-2 border-[#4E2A1A] shadow-[0_3px_0_#C79A6B] animate-pop-in">
+                {evaluatedDisguise.blurb}
+              </p>
+            ) : (
+              /* Stamped Chef's Tasting Verdict Card! */
+              <div className="w-full max-w-xl rounded-3xl border-3 border-[#4E2A1A] bg-[#FFFDF7]/96 px-3.5 py-2 shadow-[0_5px_0_#C79A6B] flex flex-col items-center gap-1 animate-pop-in">
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <div className="flex items-center gap-1">
                     {[1, 2, 3].map((n) => (
-                      <SmilingStarIcon
+                      <div
                         key={n}
-                        lit={n <= evaluatedTexture.stars}
-                        size="w-9 h-9 sm:w-10 sm:h-10 drop-shadow"
-                      />
+                        className={`transition-transform duration-300 ${
+                          n <= stampedStars ? 'scale-110' : 'scale-90 opacity-60'
+                        }`}
+                      >
+                        <SmilingStarIcon
+                          lit={n <= stampedStars}
+                          size="w-8 h-8 sm:w-9 sm:h-9 drop-shadow"
+                        />
+                      </div>
                     ))}
                   </div>
                   <div
@@ -895,16 +820,21 @@ export default function App() {
                     {evaluatedTexture.name}
                   </div>
                 </div>
+
+                <p className="text-center text-xs sm:text-sm font-extrabold text-[#4E2A1A]">
+                  {evaluatedTexture.reactionLine}
+                </p>
+
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
-                  <p className="text-center text-xs sm:text-sm font-extrabold text-[#4E2A1A] bg-[#FFFDF7]/92 rounded-full px-3 py-0.5 border-2 border-[#C79A6B]">
-                    {evaluatedTexture.reactionLine}
-                  </p>
+                  <span className="text-[11px] sm:text-xs font-bold text-[#7C4626]">
+                    {evaluatedTexture.tasteNotes}
+                  </span>
                   {evaluatedTexture.hints.map((h, i) => {
                     const ing = BASE_INGREDIENTS.find((b) => b.id === h.ingredient)!;
                     return (
                       <span
                         key={i}
-                        className="inline-flex items-center gap-1 rounded-full bg-[#FFFDF7] border-2 border-[#4E2A1A] px-2.5 py-0.5 text-xs font-extrabold text-[#4E2A1A]"
+                        className="inline-flex items-center gap-1 rounded-full bg-[#FFF6DC] border-2 border-[#4E2A1A] px-2 py-0.5 text-[11px] sm:text-xs font-extrabold text-[#4E2A1A]"
                       >
                         <span className={h.direction === 'more' ? 'text-[#16A34A]' : 'text-[#DC2626]'}>
                           {h.direction === 'more' ? '+ More' : '− Less'}
@@ -916,62 +846,86 @@ export default function App() {
                   })}
                 </div>
               </div>
-            ) : (
-              <p className="max-w-md text-center text-sm sm:text-base font-extrabold text-[#4E2A1A] bg-[#FFFDF7]/92 rounded-2xl px-4 py-1 border-2 border-[#4E2A1A] shadow-[0_3px_0_#C79A6B]">
-                {evaluatedDisguise.blurb}
-              </p>
             )}
 
-            {/* Center Interactive Cake Stand + Disguise + Slice & Chomp Stage */}
+            {/* Center Interactive Showcase Stage */}
             <DisguiseRevealStage
               disguise={evaluatedDisguise}
               texture={evaluatedTexture}
-              isSliced={isSliced}
+              beat={revealBeat}
               bites={bites}
               maxBites={MAX_BITES}
-              onSlice={handleSlice}
+              onLiftCloche={handleLiftCloche}
+              onFinishSlice={handleFinishSlice}
               onChomp={handleChomp}
             />
 
-            {/* Saved to Brownie Book Pill */}
-            <button
-              onClick={() => {
-                soundEngine.playPop();
-                setShowBook(true);
-              }}
-              className="flex items-center gap-2 rounded-full bg-[#FFFDF7] border-3 border-[#4E2A1A] px-3.5 py-0.5 text-xs sm:text-sm font-extrabold text-[#4E2A1A] shadow-[0_3px_0_#C79A6B] cursor-pointer hover:bg-[#FFF4D6]"
-            >
-              <BrownieBookIcon className="w-5 h-5" />
-              <span>
-                Saved to Brownie Book! {discoveredCount} / {TOTAL_DISGUISES}
-              </span>
-            </button>
+            {/* Persistent Saved-to-Book status pill */}
+            {revealBeat === 'sliced' && (
+              <button
+                onClick={() => {
+                  soundEngine.playPop();
+                  setShowBook(true);
+                }}
+                className="flex items-center gap-2 rounded-full bg-[#FFFDF7] border-3 border-[#4E2A1A] px-3.5 py-0.5 text-xs sm:text-sm font-extrabold text-[#4E2A1A] shadow-[0_3px_0_#C79A6B] cursor-pointer hover:bg-[#FFF4D6]"
+              >
+                <BrownieBookIcon className="w-5 h-5" />
+                <span>
+                  Collected in Brownie Book: {discoveredCount} / {TOTAL_DISGUISES}
+                </span>
+              </button>
+            )}
 
-            {/* Bottom Action Buttons */}
-            <div className="w-full max-w-lg grid grid-cols-2 gap-3">
-              {!isSliced ? (
+            {/* Bottom Controls tailored to each Beat */}
+            <div className="w-full max-w-xl flex items-center gap-2.5">
+              {revealBeat === 'cloche' ? (
                 <button
-                  onClick={handleSlice}
-                  className="col-span-2 storybook-btn btn-gold rounded-[22px] py-3 sm:py-3.5 text-xl sm:text-2xl font-black text-white text-outline-brown cursor-pointer"
+                  onClick={handleLiftCloche}
+                  className="w-full storybook-btn btn-gold rounded-[22px] py-3.5 text-xl sm:text-2xl font-black text-white text-outline-brown cursor-pointer"
                 >
-                  🔪 SLICE IT OPEN!
+                  🎩 LIFT THE LID!
+                </button>
+              ) : revealBeat !== 'sliced' ? (
+                <button
+                  onClick={handleTriggerAnimatedSlice}
+                  disabled={revealBeat === 'slicing'}
+                  className="w-full storybook-btn btn-gold rounded-[22px] py-3.5 text-xl sm:text-2xl font-black text-white text-outline-brown cursor-pointer"
+                >
+                  {revealBeat === 'slicing' ? '🔪 SLICING...' : '🔪 SLICE IT OPEN!'}
                 </button>
               ) : (
                 <>
+                  {bites < MAX_BITES ? (
+                    <button
+                      onClick={handleChomp}
+                      className="flex-1 storybook-btn btn-purple rounded-[22px] py-3 text-lg sm:text-xl font-black text-white text-outline-brown cursor-pointer"
+                    >
+                      🍪 CHOMP! ({MAX_BITES - bites})
+                    </button>
+                  ) : (
+                    <button
+                      onClick={handleReplaySlice}
+                      className="flex-1 storybook-btn btn-purple rounded-[22px] py-3 text-base sm:text-lg font-black text-white text-outline-brown cursor-pointer"
+                    >
+                      🔄 SLICE AGAIN
+                    </button>
+                  )}
+
+                  {evaluatedTexture.stars < 3 && (
+                    <button
+                      onClick={handleFixThisRecipe}
+                      className="flex-1 storybook-btn btn-gold rounded-[22px] py-3 text-base sm:text-lg font-black text-white text-outline-brown cursor-pointer flex items-center justify-center gap-1.5"
+                    >
+                      <Wrench className="w-5 h-5 stroke-[2.8]" />
+                      <span>FIX RECIPE</span>
+                    </button>
+                  )}
+
                   <button
-                    onClick={handleChomp}
-                    disabled={bites >= MAX_BITES}
-                    className={`storybook-btn btn-purple rounded-[22px] py-3 sm:py-3.5 text-lg sm:text-2xl font-black text-white text-outline-brown cursor-pointer ${
-                      bites >= MAX_BITES ? 'opacity-55 cursor-default' : ''
-                    }`}
+                    onClick={handleFreshBake}
+                    className="flex-1 storybook-btn btn-green rounded-[22px] py-3 text-base sm:text-lg font-black text-white text-outline-brown cursor-pointer"
                   >
-                    {bites >= MAX_BITES ? '😋 YUM!' : '🍪 CHOMP!'}
-                  </button>
-                  <button
-                    onClick={handleBakeAgain}
-                    className="storybook-btn btn-green rounded-[22px] py-3 sm:py-3.5 text-lg sm:text-2xl font-black text-white text-outline-brown cursor-pointer"
-                  >
-                    🥄 BAKE AGAIN!
+                    ✨ NEW BAKE
                   </button>
                 </>
               )}
